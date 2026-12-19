@@ -1,49 +1,122 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+
+const API_URL = `${import.meta.env.VITE_API_URL}/api/todos`;
 
 const MainPanel = () => {
-    const [todos, setTodos] = useState([
-        { id: 1, text: 'Learn React arrow functions', completed: true },
-        { id: 2, text: 'Style components with Tailwind CSS', completed: false },
-    ]);
+    const [todos, setTodos] = useState([]);
     const [inputValue, setInputValue] = useState('');
     const [filter, setFilter] = useState('all');
+    const [isLoading, setIsLoading] = useState(true);
+    const [error, setError] = useState('');
 
-    const handleAddTodo = (e) => {
+    useEffect(() => {
+        const controller = new AbortController();
+
+        const fetchTodos = async () => {
+            setIsLoading(true);
+            setError('');
+
+            try {
+                const res = await fetch(`${API_URL}?filter=${filter}`, {
+                    signal: controller.signal,
+                });
+                if (!res.ok) throw new Error('Failed to load todos.');
+                const data = await res.json();
+                setTodos(data);
+            } catch (err) {
+                if (err.name !== 'AbortError') {
+                    setError(err.message || 'Could not reach the backend.');
+                }
+            } finally {
+                if (!controller.signal.aborted) {
+                    setIsLoading(false);
+                }
+            }
+        };
+
+        fetchTodos();
+        return () => controller.abort();
+    }, [filter]);
+
+    const handleAddTodo = async (e) => {
         e.preventDefault();
         const trimmed = inputValue.trim();
         if (!trimmed) return;
 
-        const newTodo = {
-            id: Date.now(),
-            text: trimmed,
-            completed: false,
-        };
+        setError('');
+        try {
+            const res = await fetch(API_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text: trimmed }),
+            });
+            if (!res.ok) throw new Error('Failed to add todo.');
 
-        setTodos((prev) => [newTodo, ...prev]);
-        setInputValue('');
+            const created = await res.json();
+            if (filter !== 'completed') {
+                setTodos((prev) => [created, ...prev]);
+            }
+            setInputValue('');
+        } catch (err) {
+            setError(err.message || 'Could not add todo.');
+        }
     };
 
-    const handleToggleTodo = (id) => {
-        setTodos((prev) =>
-            prev.map((todo) =>
-                todo.id === id ? { ...todo, completed: !todo.completed } : todo
-            )
-        );
+    const handleToggleTodo = async (todo) => {
+        setError('');
+        try {
+            const res = await fetch(`${API_URL}/${todo.id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ completed: !todo.completed }),
+            });
+            if (!res.ok) throw new Error('Failed to update todo.');
+
+            const updated = await res.json();
+            setTodos((prev) => {
+                if (filter === 'active' && updated.completed) {
+                    return prev.filter((item) => item.id !== todo.id);
+                }
+                if (filter === 'completed' && !updated.completed) {
+                    return prev.filter((item) => item.id !== todo.id);
+                }
+                return prev.map((item) => (item.id === todo.id ? updated : item));
+            });
+        } catch (err) {
+            setError(err.message || 'Could not update todo.');
+        }
     };
 
-    const handleDeleteTodo = (id) => {
-        setTodos((prev) => prev.filter((todo) => todo.id !== id));
+    const handleDeleteTodo = async (id) => {
+        setError('');
+        try {
+            const res = await fetch(`${API_URL}/${id}`, { method: 'DELETE' });
+            if (!res.ok) throw new Error('Failed to delete todo.');
+
+            setTodos((prev) => prev.filter((todo) => todo.id !== id));
+        } catch (err) {
+            setError(err.message || 'Could not delete todo.');
+        }
     };
 
-    const handleClearCompleted = () => {
-        setTodos((prev) => prev.filter((todo) => !todo.completed));
-    };
+    const handleClearCompleted = async () => {
+        setError('');
+        try {
+            const res = await fetch(API_URL, { method: 'DELETE' });
+            if (!res.ok) throw new Error('Failed to clear completed todos.');
 
-    const filteredTodos = todos.filter((todo) => {
-        if (filter === 'active') return !todo.completed;
-        if (filter === 'completed') return todo.completed;
-        return true;
-    });
+            const remaining = await res.json();
+            setTodos(
+                filter === 'active'
+                    ? remaining.filter((todo) => !todo.completed)
+                    : filter === 'completed'
+                        ? []
+                        : remaining
+            );
+        } catch (err) {
+            setError(err.message || 'Could not clear completed todos.');
+        }
+    };
 
     const activeCount = todos.filter((todo) => !todo.completed).length;
 
@@ -53,6 +126,12 @@ const MainPanel = () => {
                 <h1 className="text-2xl font-bold mb-6 text-center">
                     Todo List
                 </h1>
+
+                {error && (
+                    <div className="mb-4 px-3 py-2 text-sm rounded-lg border border-current/30 bg-current/10">
+                        {error}
+                    </div>
+                )}
 
                 {/* Input Form */}
                 <form onSubmit={handleAddTodo} className="flex gap-2 mb-6">
@@ -94,12 +173,16 @@ const MainPanel = () => {
 
                 {/* Todo Items */}
                 <ul className="space-y-2 mb-4">
-                    {filteredTodos.length === 0 ? (
+                    {isLoading ? (
+                        <li className="text-center py-6 opacity-50 text-sm">
+                            Loading tasks...
+                        </li>
+                    ) : todos.length === 0 ? (
                         <li className="text-center py-6 opacity-50 text-sm">
                             No tasks found.
                         </li>
                     ) : (
-                        filteredTodos.map((todo) => (
+                        todos.map((todo) => (
                             <li
                                 key={todo.id}
                                 className="flex items-center justify-between gap-3 p-3 rounded-lg border border-current/15 hover:border-current/30 transition-colors"
@@ -108,7 +191,7 @@ const MainPanel = () => {
                                     <input
                                         type="checkbox"
                                         checked={todo.completed}
-                                        onChange={() => handleToggleTodo(todo.id)}
+                                        onChange={() => handleToggleTodo(todo)}
                                         className="w-4 h-4 accent-current cursor-pointer"
                                     />
                                     <span
